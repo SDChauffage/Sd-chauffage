@@ -4,7 +4,7 @@
 const CONFIG=window.SD_CLOUD;
 const OFFLINE='sdchauffage-offline-verified-v1';
 const SESSION='sdchauffage-cloud-session-v1',META='sdchauffage-cloud-base-v1',BACKUP='sdchauffage-before-cloud-v1';
-const collections=['clients','events','jobs','maint','quotes','invoices','docs','reminders','services','inventory'];
+const collections=['deletedEvents','clients','events','jobs','maint','quotes','invoices','docs','reminders','services','inventory'];
 const clone=x=>x===undefined?undefined:JSON.parse(JSON.stringify(x));
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().filter(k=>x[k]!==undefined).map(k=>[k,canonical(x[k])])):x;
 const stable=x=>JSON.stringify(canonical(x));
