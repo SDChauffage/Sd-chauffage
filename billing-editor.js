@@ -22,7 +22,7 @@ function nextNumber(key){
    const match=n.match(/^(\d{4})\/(\d+)$/);
    return match&&Number(match[1])===year?Math.max(m,Number(match[2])):m;
   },year===2026?502:0);
-  return prefix+String(max+1);
+  return prefix+String(max+1).padStart(2,'0');
  }
  const prefix='DEV-'+year+'-';
  const max=db[key].reduce((m,d)=>d.number?.startsWith(prefix)?Math.max(m,Number(d.number.slice(prefix.length))||0):m,0);
