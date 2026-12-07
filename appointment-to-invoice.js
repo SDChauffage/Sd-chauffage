@@ -19,7 +19,21 @@ window.openEvent=function(i,...args){
 window.invoiceFromAppointment=function(i){
  const e=db.events[i];if(!e)return;
  const linked=db.invoices.findIndex(d=>d.sourceAppointmentId&&d.sourceAppointmentId===e.invoiceLinkId);
- if(linked>=0){closeModal();openDocNumber('invoices',linked);return;}
+ if(linked>=0){
+  const existing=db.invoices[linked];
+  const oldNumber=String(existing.number||'');
+  const match=oldNumber.match(/^FAC(?:T)?-(\d{4})-(\d+)$/i);
+  if(match&&existing.status==='Brouillon'&&typeof window.billingNextNumber==='function'){
+   const equivalent=match[1]+'/'+String(Number(match[2])).padStart(2,'0');
+   const occupied=db.invoices.some((d,j)=>j!==linked&&String(d.number||'').trim()===equivalent);
+   const next=occupied||Number(match[2])<503&&match[1]==='2026'?window.billingNextNumber('invoices'):equivalent;
+   if(confirm('Ce rendez-vous possède déjà un brouillon '+oldNumber+'. Remplacer son numéro par '+next+' ?')){
+    existing.number=next;
+    try{save();}catch(err){existing.number=oldNumber;alert('Impossible de modifier le numéro.');}
+   }
+  }
+  closeModal();openDocNumber('invoices',linked);return;
+ }
  const client=eventClientRecord(e);
  if(!client){alert('Sélectionne une fiche client dans le rendez-vous et enregistre-le avant de créer la facture.');return;}
  const key=e.invoiceLinkId||('rdv-'+Date.now()+'-'+Math.random().toString(36).slice(2));
