@@ -24,9 +24,12 @@ function nextNumber(key){
   },year===2026?502:0);
   return prefix+String(max+1).padStart(2,'0');
  }
- const prefix='DEV-'+year+'-';
- const max=db[key].reduce((m,d)=>d.number?.startsWith(prefix)?Math.max(m,Number(d.number.slice(prefix.length))||0):m,0);
- return prefix+String(max+1).padStart(4,'0');
+ const prefix=year+'/Q/';
+ const max=db[key].reduce((m,d)=>{
+  const match=String(d.number||'').trim().match(/^(\d{4})\/Q\/(\d+)$/);
+  return match&&Number(match[1])===year?Math.max(m,Number(match[2])):m;
+ },year===2026?42:0);
+ return prefix+String(max+1).padStart(3,'0');
 }
 function summary(d){return Array.isArray(d.lines)&&d.lines.length?d.lines.map(l=>l.description).filter(Boolean).join(' · '):d.description||'';}
 const css=document.createElement('style');css.textContent=`.billing-company-details{text-align:left;line-height:1.45;min-width:0}.billing-paper .billing-company-details h3{font-size:15px;margin:0 0 6px}.billing-company-address{margin:0}.billing-document-brand{margin:0 0 24px;break-inside:avoid}.billing-document-logo{display:block;width:250px;max-width:48%;height:auto;object-fit:contain}.billing-custom-header{font-size:32px;font-weight:850;letter-spacing:1px;color:#102b3c;line-height:1.2;padding:8px 0 16px}
