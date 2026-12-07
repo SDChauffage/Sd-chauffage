@@ -14,7 +14,17 @@ function totals(lines,included){
  return {subtotal,tax,total:round(subtotal+tax),byRate,rows};
 }
 function nextNumber(key){
- const prefix=(key==='quotes'?'DEV-':'FAC-')+new Date().getFullYear()+'-';
+ const year=new Date().getFullYear();
+ if(key==='invoices'){
+  const prefix=year+'/';
+  const max=db.invoices.reduce((m,d)=>{
+   const n=String(d.number||'').trim();
+   const match=n.match(/^(\d{4})\/(\d+)$/);
+   return match&&Number(match[1])===year?Math.max(m,Number(match[2])):m;
+  },year===2026?502:0);
+  return prefix+String(max+1);
+ }
+ const prefix='DEV-'+year+'-';
  const max=db[key].reduce((m,d)=>d.number?.startsWith(prefix)?Math.max(m,Number(d.number.slice(prefix.length))||0):m,0);
  return prefix+String(max+1).padStart(4,'0');
 }
