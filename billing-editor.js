@@ -237,24 +237,35 @@ async function printDocument(d,key,share=false){
    jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},
    pagebreak:{mode:['css','legacy'],avoid:['tr','.billing-totals','.billing-payment','.billing-invoice-footer','.billing-parties']}
   }).from(sheet);
+  await worker.save();
   if(share){
-   const blob=await worker.outputPdf('blob');
-   const file=new File([blob],filename,{type:'application/pdf'});
-   const subject='Facture '+d.number+' — S.D Chauffage';
-   const email=(d.clientSnapshot?.email||db.clients.find(c=>c.name===d.client)?.email||'').trim();
-   if(navigator.canShare?.({files:[file]})){
-    try{await navigator.share({files:[file],title:subject,text:'Bonjour, veuillez trouver votre facture en pièce jointe. Merci de votre confiance !'+(email?' Destinataire : '+email:'')});return;}catch(e){if(e.name==='AbortError')return;}
-   }
-   await worker.save();
-   if(confirm('PDF téléchargé. Ouvrir votre messagerie ? Ajoutez le PDF en pièce jointe avant l’envoi.'))location.href='mailto:'+encodeURIComponent(email)+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent('Bonjour,\nVeuillez trouver votre facture en pièce jointe.\nMerci de votre confiance !');
-  }else await worker.save();
+   const subject='Votre facture '+d.number+' — S.D Chauffage';
+   const body='Bonjour,\n\nVeuillez trouver votre facture en pièce jointe.\n\nMerci pour votre confiance.\nS.D Chauffage';
+   const link='mailto:'+encodeURIComponent(share).replace(/%40/g,'@')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
+   const area=document.createElement('div');area.className='card';area.style.marginBottom='12px';
+   const msg=document.createElement('p');msg.textContent='PDF téléchargé. Ajoutez-le en pièce jointe dans votre messagerie.';
+   const open=document.createElement('a');open.className='btn primary';open.href=link;open.textContent='Ouvrir l’e-mail à '+share;
+   area.append(msg,open);const host=$('mb');host.prepend(area);open.click();
+  }
   return true;
  }catch(error){
   console.error('Échec de création du PDF',error);
   alert('Impossible de créer le PDF. Vérifie que le logo est disponible et que l’iPad dispose d’assez de mémoire.');
  }finally{container.replaceChildren();}
 }
-window.billingEmail=function(i){const d=db.invoices[i];if(d)printDocument(d,'invoices',true);};
+window.billingEmail=function(i){
+ const d=db.invoices[i];if(!d)return;
+ const snapshot=d.clientSnapshot||{};
+ const matches=db.clients.filter(c=>c.name===d.client);
+ const client=(snapshot._syncId&&db.clients.find(c=>c._syncId===snapshot._syncId))||(matches.length===1?matches[0]:null);
+ let email=String(client?.email||snapshot.email||'').trim();
+ if(!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email)){
+  email=prompt('Adresse e-mail du client '+d.client+' :',email);
+  if(email===null)return;email=email.trim();
+  if(!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email))return alert('Adresse e-mail invalide.');
+ }
+ if(confirm('Préparer la facture '+d.number+' pour '+email+' ?'))printDocument(d,'invoices',email);
+};
 window.billingPeppol=function(){alert('Peppol non configuré : un fournisseur Peppol doit être connecté avant de pouvoir envoyer cette facture. Aucun envoi effectué.');};
 window.billingDraftPrint=async()=>{const d=prepared();if(!d)return;const current=editor;if(await printDocument(d,current.key)&&editor===current&&current.key==='invoices'&&d.status==='Brouillon'){current.doc.status='Validée';billingSave();}};
 window.billingPrint=async(key,i)=>{const d=db[key][i];if(!d)return;if(await printDocument(d,key)&&key==='invoices'){const target=db[key].find(x=>x===d||(d._syncId&&x._syncId===d._syncId));if(target?.status==='Brouillon'){const before=JSON.stringify(db);target.status='Validée';try{save();}catch(e){db=JSON.parse(before);alert('PDF créé, mais statut non enregistré.');return;}render();if($('modal').classList.contains('open'))billingView(key,db[key].findIndex(x=>x.number===d.number));}}};
