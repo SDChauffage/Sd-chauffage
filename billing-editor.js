@@ -21,7 +21,7 @@ function nextNumber(key){
    const n=String(d.number||'').trim();
    const match=n.match(/^(\d{4})\/(\d+)$/);
    return match&&Number(match[1])===year?Math.max(m,Number(match[2])):m;
-  },year===2026?502:0);
+  },year===2026?513:0);
   return prefix+String(max+1).padStart(2,'0');
  }
  const prefix=year+'/Q/';
