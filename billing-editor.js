@@ -238,37 +238,43 @@ async function printDocument(d,key,share=false){
    pagebreak:{mode:['css','legacy'],avoid:['tr','.billing-totals','.billing-payment','.billing-invoice-footer','.billing-parties']}
   }).from(sheet);
   await worker.save();
-  if(share){
-   const subject='Votre facture '+d.number+' — S.D Chauffage';
-   const body='Bonjour,\n\nVeuillez trouver votre facture en pièce jointe.\n\nMerci pour votre confiance.\nS.D Chauffage';
-   const link='mailto:'+encodeURIComponent(share).replace(/%40/g,'@')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
-   const area=document.createElement('div');area.className='card';area.style.marginBottom='12px';
-   const msg=document.createElement('p');msg.textContent='PDF téléchargé. Ajoutez-le en pièce jointe dans votre messagerie.';
-   const open=document.createElement('a');open.className='btn primary';open.href=link;open.textContent='Ouvrir l’e-mail à '+share;
-   area.append(msg,open);const host=$('mb');host.prepend(area);open.click();
-  }
   return true;
  }catch(error){
   console.error('Échec de création du PDF',error);
   alert('Impossible de créer le PDF. Vérifie que le logo est disponible et que l’iPad dispose d’assez de mémoire.');
  }finally{container.replaceChildren();}
 }
-window.billingEmail=function(i){
+function validateExportedInvoice(d){
+ const target=db.invoices.find(x=>d._syncId?x._syncId===d._syncId:x.number===d.number);
+ if(!target||target.status!=='Brouillon')return true;
+ const before=copy(db);target.status='Validée';
+ try{save();return true;}catch(e){db=before;alert('PDF créé, mais statut non enregistré. Réessaie après connexion.');return false;}
+}
+window.billingEmail=async function(i){
  const d=db.invoices[i];if(!d)return;
  const snapshot=d.clientSnapshot||{};
- const matches=db.clients.filter(c=>c.name===d.client);
+ const norm=v=>String(v||'').trim().toLocaleLowerCase('fr');
+ const matches=db.clients.filter(c=>norm(c.name)===norm(d.client));
  const client=(snapshot._syncId&&db.clients.find(c=>c._syncId===snapshot._syncId))||(matches.length===1?matches[0]:null);
  let email=String(client?.email||snapshot.email||'').trim();
- if(!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email)){
-  email=prompt('Adresse e-mail du client '+d.client+' :',email);
-  if(email===null)return;email=email.trim();
-  if(!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email))return alert('Adresse e-mail invalide.');
- }
- if(confirm('Préparer la facture '+d.number+' pour '+email+' ?'))printDocument(d,'invoices',email);
+ const valid=v=>/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(v);
+ if(!valid(email)){email=prompt('Adresse e-mail du client '+d.client+' :',email);if(email===null)return;email=email.trim();if(!valid(email))return alert('Adresse e-mail invalide.');}
+ if(!confirm('Préparer la facture '+d.number+' pour '+email+' ?'))return;
+ if(!await printDocument(d,'invoices'))return;
+ validateExportedInvoice(d);render();
+ const subject='Votre facture '+d.number+' — S.D Chauffage';
+ const body='Bonjour,\n\nVeuillez trouver votre facture en pièce jointe.\n\nMerci pour votre confiance.\nS.D Chauffage';
+ const link='mailto:'+encodeURIComponent(email).replace(/%40/g,'@')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
+ $('mt').textContent='Envoyer la facture par e-mail';
+ $('mb').innerHTML='';
+ const area=document.createElement('div');area.className='card';
+ const msg=document.createElement('p');msg.textContent='PDF téléchargé. Clique sur le bouton ci-dessous pour ouvrir un e-mail avec le destinataire déjà rempli, puis joins le PDF.';
+ const open=document.createElement('a');open.className='btn primary';open.href=link;open.textContent='Ouvrir Mail — '+email;
+ area.append(msg,open);$('mb').appendChild(area);$('modal').classList.add('open');
 };
-window.billingPeppol=function(){alert('Peppol non configuré : un fournisseur Peppol doit être connecté avant de pouvoir envoyer cette facture. Aucun envoi effectué.');};
+window.billingPeppol=function(){alert('Peppol non configuré : aucun envoi effectué.');};
 window.billingDraftPrint=async()=>{const d=prepared();if(!d)return;const current=editor;if(await printDocument(d,current.key)&&editor===current&&current.key==='invoices'&&d.status==='Brouillon'){current.doc.status='Validée';billingSave();}};
-window.billingPrint=async(key,i)=>{const d=db[key][i];if(!d)return;if(await printDocument(d,key)&&key==='invoices'){const target=db[key].find(x=>x===d||(d._syncId&&x._syncId===d._syncId));if(target?.status==='Brouillon'){const before=JSON.stringify(db);target.status='Validée';try{save();}catch(e){db=JSON.parse(before);alert('PDF créé, mais statut non enregistré.');return;}render();if($('modal').classList.contains('open'))billingView(key,db[key].findIndex(x=>x.number===d.number));}}};
+window.billingPrint=async(key,i)=>{const d=db[key][i];if(!d)return;if(await printDocument(d,key)&&key==='invoices'){validateExportedInvoice(d);render();if($('modal').classList.contains('open')){const j=db[key].findIndex(x=>d._syncId?x._syncId===d._syncId:x.number===d.number);if(j>=0)billingView(key,j);}}};
 window.billingRenameInvoice=function(index){
  const invoice=db.invoices[index];if(!invoice)return;
  const previous=String(invoice.number||'');
