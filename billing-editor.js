@@ -194,7 +194,7 @@ window.billingAddProduct=function(a){
 window.billingCreateClient=()=>{const c={};for(const k of ['name','phone','email','address','zip','city'])c[k]=$('bill-new-'+k).value.trim();if(!c.name)return alert('Le nom du client est obligatoire.');if(!$('bill-new-email').checkValidity())return $('bill-new-email').reportValidity();if(db.clients.some(x=>x.name.toLocaleLowerCase()===c.name.toLocaleLowerCase()))return alert('Un client porte déjà ce nom. Sélectionne-le dans la liste.');db.clients.push({...c,last:'',notes:''});save();editor.doc.client=c.name;delete editor.doc.clientSnapshot;renderEditor();};
 function prepared(){const {key,index,doc:d,legacy}=editor;const result=copy(d);result.number=result.number.trim();if(!result.number||!result.client||!result.date||!result.dueDate){alert('Renseigne le client, le numéro, la date et l’échéance.');return null;}if(result.dueDate<result.date){alert('L’échéance doit être égale ou postérieure à la date du document.');return null;}if(db[key].some((x,i)=>i!==index&&x.number===result.number)){alert('Ce numéro existe déjà. Choisis un numéro unique.');return null;}if(!legacy){if(!result.lines.length||!result.lines.every(validLine)){alert('Chaque ligne doit avoir une description, une quantité positive, un prix valide, une remise entre 0 et 100 % et une TVA valide.');return null;}result.lines=result.lines.map(l=>({...l,description:l.description.trim(),quantity:number(l.quantity),unitPrice:number(l.unitPrice),discount:number(l.discount),vat:number(l.vat)}));const t=totals(result.lines,result.pricesIncludeVat);result.total=t.total;result.subtotal=t.subtotal;result.tax=t.tax;result.description=summary(result);}else{if(!Number.isFinite(number(result.total))||number(result.total)<0){alert('Renseigne un total valide.');return null;}result.total=round(number(result.total));}result.clientSnapshot=result.clientSnapshot||copy(db.clients.find(c=>c.name===result.client)||{name:result.client});result.companySnapshot=result.companySnapshot||copy(db.settings);if(key==='invoices')result.footerText=result.footerText??result.companySnapshot.invoiceFooter??db.settings.invoiceFooter??window.SDPayment?.defaultFooter??'Merci de votre confiance !';if(key==='quotes')result.quoteFooterText=result.quoteFooterText??result.companySnapshot.quoteFooter??(d.companySnapshot?'Merci de votre confiance !':db.settings.quoteFooter??'Merci de votre confiance !');return result;}
 window.billingSave=()=>{const d=prepared();if(!d)return;const {key,index}=editor;const before=copy(db[key]);if(index===null)db[key].push(d);else db[key][index]=d;try{save();}catch(e){db[key]=before;alert('Enregistrement impossible. Le document reste ouvert pour réessayer.');return;}editor=null;closeModal();render();};
-async function printDocument(d,key){
+async function printDocument(d,key,share=false){
  // Safari sur iPad ajoute l'URL GitHub et la date à l'impression HTML.
  // Générer un PDF autonome évite ces mentions automatiques.
  if(typeof window.html2pdf!=='function'){
@@ -229,19 +229,32 @@ async function printDocument(d,key){
     img.style.cssText='display:block;width:250px;max-width:48%;height:auto;object-fit:contain;';
    }
   }));
-  await html2pdf().set({
+  const worker=html2pdf().set({
    margin:[10,10,10,10],
    filename,
    image:{type:'jpeg',quality:0.97},
    html2canvas:{scale:2,backgroundColor:'#ffffff',useCORS:true,scrollX:0,scrollY:0,logging:false},
    jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},
    pagebreak:{mode:['css','legacy'],avoid:['tr','.billing-totals','.billing-payment','.billing-invoice-footer','.billing-parties']}
-  }).from(sheet).save();
+  }).from(sheet);
+  if(share){
+   const blob=await worker.outputPdf('blob');
+   const file=new File([blob],filename,{type:'application/pdf'});
+   const subject='Facture '+d.number+' — S.D Chauffage';
+   const email=(d.clientSnapshot?.email||db.clients.find(c=>c.name===d.client)?.email||'').trim();
+   if(navigator.canShare?.({files:[file]})){
+    try{await navigator.share({files:[file],title:subject,text:'Bonjour, veuillez trouver votre facture en pièce jointe. Merci de votre confiance !'+(email?' Destinataire : '+email:'')});return;}catch(e){if(e.name==='AbortError')return;}
+   }
+   await worker.save();
+   if(confirm('PDF téléchargé. Ouvrir votre messagerie ? Ajoutez le PDF en pièce jointe avant l’envoi.'))location.href='mailto:'+encodeURIComponent(email)+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent('Bonjour,\nVeuillez trouver votre facture en pièce jointe.\nMerci de votre confiance !');
+  }else await worker.save();
  }catch(error){
   console.error('Échec de création du PDF',error);
   alert('Impossible de créer le PDF. Vérifie que le logo est disponible et que l’iPad dispose d’assez de mémoire.');
  }finally{container.replaceChildren();}
 }
+window.billingEmail=function(i){const d=db.invoices[i];if(d)printDocument(d,'invoices',true);};
+window.billingPeppol=function(){alert('Peppol non configuré : un fournisseur Peppol doit être connecté avant de pouvoir envoyer cette facture. Aucun envoi effectué.');};
 window.billingDraftPrint=()=>{const d=prepared();if(d)printDocument(d,editor.key);};
 window.billingPrint=(key,i)=>{const d=db[key][i];if(d)printDocument(d,key);};
 window.billingRenameInvoice=function(index){
@@ -260,7 +273,7 @@ window.billingRenameInvoice=function(index){
  closeModal();
  if(page!=='invoices')go('invoices');else render();
 };
-window.billingView=(key,i)=>{const d=db[key][i];if(!d)return;$('mt').textContent=(key==='quotes'?'Devis ':'Facture ')+d.number;$('mb').innerHTML=`<div class="billing-sheet"><div class="actions" style="margin-bottom:16px"><button class="btn primary" onclick="openDocNumber('${key}',${i})">Modifier</button>${key==='invoices'?`<button class="btn ghost" onclick="billingRenameInvoice(${i})">Changer le n°</button>`:''}<button class="btn soft" onclick="billingPrint('${key}',${i})">Télécharger PDF (sans pied de page)</button><button class="btn danger" onclick="remove('${key}',${i})">Supprimer</button>${key==='quotes'?`<button class="btn soft" onclick="billingConvert(${i})">Créer une facture</button>`:''}</div>${paper(d,key)}</div>`;$('modal').classList.add('open');};
+window.billingView=(key,i)=>{const d=db[key][i];if(!d)return;$('mt').textContent=(key==='quotes'?'Devis ':'Facture ')+d.number;$('mb').innerHTML=`<div class="billing-sheet"><div class="actions" style="margin-bottom:16px"><button class="btn primary" onclick="openDocNumber('${key}',${i})">Modifier</button>${key==='invoices'?`<button class="btn ghost" onclick="billingRenameInvoice(${i})">Changer le n°</button>`:''}<button class="btn soft" onclick="billingPrint('${key}',${i})">Télécharger PDF (sans pied de page)</button>${key==='invoices'?`<button class="btn soft" onclick="billingEmail(${i})">Envoyer par e-mail</button><button class="btn soft" onclick="billingPeppol()">Envoyer via Peppol</button>`:''}<button class="btn danger" onclick="remove('${key}',${i})">Supprimer</button>${key==='quotes'?`<button class="btn soft" onclick="billingConvert(${i})">Créer une facture</button>`:''}</div>${paper(d,key)}</div>`;$('modal').classList.add('open');};
 window.billingConvert=i=>{const quote=db.quotes[i];if(!quote)return;const existing=db.invoices.findIndex(d=>d.sourceQuote===quote.number);if(existing>=0){billingView('invoices',existing);return;}openDocNumber('invoices');const date=today();editor.doc={...copy(quote),number:nextNumber('invoices'),date,dueDate:dateAfter(date,7),status:'Brouillon',sourceQuote:quote.number};editor.legacy=!Array.isArray(quote.lines)||!quote.lines.length;renderEditor();};
 const listState={quotes:{query:'',status:'',from:'',to:'',sort:'date',direction:-1,page:0},invoices:{query:'',status:'',from:'',to:'',sort:'date',direction:-1,page:0}};
 function displayStatus(d,key){
