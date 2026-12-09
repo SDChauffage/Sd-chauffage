@@ -5,7 +5,7 @@ const money=n=>new Intl.NumberFormat('fr-BE',{style:'currency',currency:'EUR'}).
 const round=n=>Math.round((n+Number.EPSILON)*100)/100;
 const number=v=>Number(String(v??'').replace(',','.'));
 const copy=x=>JSON.parse(JSON.stringify(x));
-const statuses=key=>key==='quotes'?['Brouillon','Envoyé','Accepté','Refusé']:['Brouillon','Envoyée','Payée','Impayée'];
+const statuses=key=>key==='quotes'?['Brouillon','Envoyé','Accepté','Refusé']:['Brouillon','Validée','Envoyée','Payée','Impayée'];
 let editor=null;
 const newLine=()=>({description:'',quantity:1,unitPrice:0,discount:0,vat:21});
 function totals(lines,included){
@@ -17,7 +17,7 @@ function nextNumber(key){
  const year=new Date().getFullYear();
  if(key==='invoices'){
   const prefix=year+'/';
-  const max=db.invoices.reduce((m,d)=>{
+  const max=[...db.invoices,...(db.deletedItems||[]).filter(x=>x.collection==='invoices').map(x=>x.item)].reduce((m,d)=>{
    const n=String(d.number||'').trim();
    const match=n.match(/^(\d{4})\/(\d+)$/);
    return match&&Number(match[1])===year?Math.max(m,Number(match[2])):m;
@@ -25,7 +25,7 @@ function nextNumber(key){
   return prefix+String(max+1).padStart(2,'0');
  }
  const prefix=year+'/Q/';
- const max=db[key].reduce((m,d)=>{
+ const max=[...db[key],...(db.deletedItems||[]).filter(x=>x.collection===key).map(x=>x.item)].reduce((m,d)=>{
   const match=String(d.number||'').trim().match(/^(\d{4})\/Q\/(\d+)$/);
   return match&&Number(match[1])===year?Math.max(m,Number(match[2])):m;
  },year===2026?42:0);
@@ -248,6 +248,7 @@ async function printDocument(d,key,share=false){
    await worker.save();
    if(confirm('PDF téléchargé. Ouvrir votre messagerie ? Ajoutez le PDF en pièce jointe avant l’envoi.'))location.href='mailto:'+encodeURIComponent(email)+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent('Bonjour,\nVeuillez trouver votre facture en pièce jointe.\nMerci de votre confiance !');
   }else await worker.save();
+  return true;
  }catch(error){
   console.error('Échec de création du PDF',error);
   alert('Impossible de créer le PDF. Vérifie que le logo est disponible et que l’iPad dispose d’assez de mémoire.');
@@ -255,8 +256,8 @@ async function printDocument(d,key,share=false){
 }
 window.billingEmail=function(i){const d=db.invoices[i];if(d)printDocument(d,'invoices',true);};
 window.billingPeppol=function(){alert('Peppol non configuré : un fournisseur Peppol doit être connecté avant de pouvoir envoyer cette facture. Aucun envoi effectué.');};
-window.billingDraftPrint=()=>{const d=prepared();if(d)printDocument(d,editor.key);};
-window.billingPrint=(key,i)=>{const d=db[key][i];if(d)printDocument(d,key);};
+window.billingDraftPrint=async()=>{const d=prepared();if(!d)return;const current=editor;if(await printDocument(d,current.key)&&editor===current&&current.key==='invoices'&&d.status==='Brouillon'){current.doc.status='Validée';billingSave();}};
+window.billingPrint=async(key,i)=>{const d=db[key][i];if(!d)return;if(await printDocument(d,key)&&key==='invoices'){const target=db[key].find(x=>x===d||(d._syncId&&x._syncId===d._syncId));if(target?.status==='Brouillon'){const before=JSON.stringify(db);target.status='Validée';try{save();}catch(e){db=JSON.parse(before);alert('PDF créé, mais statut non enregistré.');return;}render();if($('modal').classList.contains('open'))billingView(key,db[key].findIndex(x=>x.number===d.number));}}};
 window.billingRenameInvoice=function(index){
  const invoice=db.invoices[index];if(!invoice)return;
  const previous=String(invoice.number||'');
@@ -277,10 +278,10 @@ window.billingView=(key,i)=>{const d=db[key][i];if(!d)return;$('mt').textContent
 window.billingConvert=i=>{const quote=db.quotes[i];if(!quote)return;const existing=db.invoices.findIndex(d=>d.sourceQuote===quote.number);if(existing>=0){billingView('invoices',existing);return;}openDocNumber('invoices');const date=today();editor.doc={...copy(quote),number:nextNumber('invoices'),date,dueDate:dateAfter(date,7),status:'Brouillon',sourceQuote:quote.number};editor.legacy=!Array.isArray(quote.lines)||!quote.lines.length;renderEditor();};
 const listState={quotes:{query:'',status:'',from:'',to:'',sort:'date',direction:-1,page:0},invoices:{query:'',status:'',from:'',to:'',sort:'date',direction:-1,page:0}};
 function displayStatus(d,key){
- if(key==='invoices'&&['Envoyée','Impayée','Échéance passée'].includes(d.status)&&d.dueDate&&d.dueDate<today())return 'Échéance passée';
+ if(key==='invoices'&&['Validée','Envoyée','Impayée','Échéance passée'].includes(d.status)&&d.dueDate&&d.dueDate<today())return 'Échéance passée';
  return d.status||'Brouillon';
 }
-function statusClass(status){return ({'Brouillon':'draft','Envoyée':'sent','Envoyé':'sent','Payée':'paid','Accepté':'paid','Refusé':'refused','Impayée':'unpaid','Échéance passée':'overdue'})[status]||'draft';}
+function statusClass(status){return ({'Brouillon':'draft','Validée':'sent','Envoyée':'sent','Envoyé':'sent','Payée':'paid','Accepté':'paid','Refusé':'refused','Impayée':'unpaid','Échéance passée':'overdue'})[status]||'draft';}
 function badge(d,key){const status=displayStatus(d,key);return `<span class="billing-status ${statusClass(status)}">${esc(status)}</span>`;}
 const listStyle=document.createElement('style');listStyle.textContent=`
 .billing-register{padding:0;overflow:hidden}.billing-register-top{padding:20px}.billing-register-title{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.billing-register-title h2{font-size:24px;margin:0}.billing-filters{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-top:18px}.billing-filters .field{margin:0;flex:1;min-width:145px}.billing-filters .billing-search{flex:2;min-width:220px}.billing-list-table{width:100%;border-collapse:collapse;min-width:720px}.billing-list-table thead{background:#dfe7f0}.billing-list-table th{padding:15px;text-align:left;color:#4d6175;font-size:12px}.billing-list-table th button{border:0;padding:0;background:transparent;color:inherit;font-weight:750;cursor:pointer;text-align:left}.billing-list-table tbody tr:nth-child(even){background:#f0f5fb}.billing-list-table tbody tr:hover{background:#e6eff9}.billing-list-table td{padding:16px 15px;border-bottom:1px solid #e5ecf3;font-size:14px;color:#445c72}.billing-list-table .billing-number{color:#193d60;background:transparent;border:0;font-weight:750;padding:0;text-align:left;text-decoration:underline;text-underline-offset:3px}.billing-list-table .billing-amount{text-align:right;white-space:nowrap;font-weight:700}.billing-list-table .billing-date{white-space:nowrap}.billing-list-table .billing-actions{white-space:nowrap}.billing-status{display:inline-block;min-width:110px;padding:7px 11px;border-radius:7px;text-align:center;font-size:11px;font-weight:800;text-transform:uppercase;white-space:nowrap}.billing-status.draft{background:#e7e9ee;color:#5b6372}.billing-status.sent{background:#d7ebff;color:#1865a6}.billing-status.paid{background:#e0f0db;color:#3d6f32}.billing-status.refused{background:#fbe0e0;color:#a43d3d}.billing-status.unpaid{background:#fff0d0;color:#8a5d12}.billing-status.overdue{background:#456a88;color:white}.billing-list-footer{padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.billing-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}.billing-overview .card{padding:16px}.billing-overview small{display:block;color:var(--muted);margin-bottom:8px}.billing-overview strong{font-size:23px}.billing-count{font-size:13px;color:var(--muted)}
@@ -289,7 +290,7 @@ const listStyle=document.createElement('style');listStyle.textContent=`
 window.docPage=function(key,title){
  const state=listState[key];const all=db[key];const total=all.reduce((s,d)=>s+(number(d.total)||0),0);
  const finished=all.filter(d=>d.status===(key==='quotes'?'Accepté':'Payée')).reduce((s,d)=>s+(number(d.total)||0),0);
- const waiting=all.filter(d=>key==='quotes'?['Brouillon','Envoyé'].includes(d.status):['Envoyée','Impayée','Échéance passée'].includes(d.status)).reduce((s,d)=>s+(number(d.total)||0),0);
+ const waiting=all.filter(d=>key==='quotes'?['Brouillon','Envoyé'].includes(d.status):['Validée','Envoyée','Impayée','Échéance passée'].includes(d.status)).reduce((s,d)=>s+(number(d.total)||0),0);
  const filterStatuses=key==='quotes'?statuses(key):[...statuses(key),'Échéance passée'];
  const sortLabel=(field,label)=>`<button type="button" onclick="billingListSort('${key}','${field}')">${label} ${state.sort===field?(state.direction===1?'↑':'↓'):'↕'}</button>`;
  $('content').innerHTML=`<div class="billing-tabs"><button class="btn ${key==='quotes'?'primary':'soft'}" onclick="go('quotes')">Devis</button><button class="btn ${key==='invoices'?'primary':'soft'}" onclick="go('invoices')">Factures</button></div><div class="billing-overview"><div class="card"><small>${key==='quotes'?'Total des devis':'Total des factures'}</small><strong>${money(total)}</strong></div><div class="card"><small>${key==='quotes'?'Devis acceptés':'Factures payées'}</small><strong>${money(finished)}</strong></div><div class="card"><small>${key==='quotes'?'Devis en attente':'À encaisser, hors brouillons'}</small><strong>${money(waiting)}</strong></div></div><div class="card billing-register"><div class="billing-register-top"><div class="billing-register-title"><h2>${title}</h2><button class="btn primary" onclick="openDocNumber('${key}')">+ ${key==='quotes'?'Nouveau devis':'Nouvelle facture'}</button></div><div class="billing-filters"><div class="field billing-search"><label for="billing-search">Rechercher</label><input id="billing-search" type="search" placeholder="Numéro, client, objet…" value="${esc(state.query)}" oninput="billingListFilter('${key}','query',this.value)"></div><div class="field"><label for="billing-status-filter">Statut</label><select id="billing-status-filter" onchange="billingListFilter('${key}','status',this.value)"><option value="">Tous les statuts</option>${filterStatuses.map(s=>`<option value="${s}" ${state.status===s?'selected':''}>${s}</option>`).join('')}</select></div><div class="field"><label for="billing-from">Du</label><input id="billing-from" type="date" value="${esc(state.from)}" onchange="billingListFilter('${key}','from',this.value)"></div><div class="field"><label for="billing-to">Au</label><input id="billing-to" type="date" value="${esc(state.to)}" onchange="billingListFilter('${key}','to',this.value)"></div><button class="btn ghost" onclick="billingListReset('${key}')">Effacer les filtres</button></div></div><div class="tablewrap"><table class="billing-list-table"><thead><tr><th>${sortLabel('number',key==='quotes'?'Devis':'Facture')}</th><th>${sortLabel('date','Date')}</th><th>${sortLabel('client','Client')}</th><th style="text-align:right">${sortLabel('total','Montant TVAC')}</th><th>${sortLabel('status','Statut')}</th><th>Actions</th></tr></thead><tbody id="billing-register-rows"></tbody></table></div><div class="billing-list-footer"><span id="billing-register-count" class="billing-count"></span><b id="billing-register-total"></b><div class="actions"><button id="billing-prev" class="btn soft" onclick="billingListPage('${key}',-1)">‹ Précédent</button><span id="billing-page" class="billing-count"></span><button id="billing-next" class="btn soft" onclick="billingListPage('${key}',1)">Suivant ›</button></div></div></div>`;
