@@ -25,7 +25,7 @@ window.invoiceFromAppointment=function(i){
   const match=oldNumber.match(/^FAC(?:T)?-(\d{4})-(\d+)$/i);
   if(match&&existing.status==='Brouillon'&&typeof window.billingNextNumber==='function'){
    const equivalent=match[1]+'/'+String(Number(match[2])).padStart(2,'0');
-   const occupied=db.invoices.some((d,j)=>j!==linked&&String(d.number||'').trim()===equivalent);
+   const occupied=invoiceNumberUnavailable(equivalent,linked);
    const next=occupied||Number(match[2])<503&&match[1]==='2026'?window.billingNextNumber('invoices'):equivalent;
    if(confirm('Ce rendez-vous possède déjà un brouillon '+oldNumber+'. Remplacer son numéro par '+next+' ?')){
     existing.number=next;

@@ -13,24 +13,7 @@ function totals(lines,included){
  const rows=lines.map(l=>{const gross=round(number(l.quantity)*number(l.unitPrice)*(1-number(l.discount)/100));const net=included?round(gross/(1+number(l.vat)/100)):gross;const vat=included?round(gross-net):round(net*number(l.vat)/100);subtotal=round(subtotal+net);tax=round(tax+vat);byRate[l.vat]=round((byRate[l.vat]||0)+vat);return {net,vat,total:round(net+vat)};});
  return {subtotal,tax,total:round(subtotal+tax),byRate,rows};
 }
-function nextNumber(key){
- const year=new Date().getFullYear();
- if(key==='invoices'){
-  const prefix=year+'/';
-  const max=[...db.invoices,...(db.deletedItems||[]).filter(x=>x.collection==='invoices').map(x=>x.item)].reduce((m,d)=>{
-   const n=String(d.number||'').trim();
-   const match=n.match(/^(\d{4})\/(\d+)$/);
-   return match&&Number(match[1])===year?Math.max(m,Number(match[2])):m;
-  },year===2026?513:0);
-  return prefix+String(max+1).padStart(2,'0');
- }
- const prefix=year+'/Q/';
- const max=[...db[key],...(db.deletedItems||[]).filter(x=>x.collection===key).map(x=>x.item)].reduce((m,d)=>{
-  const match=String(d.number||'').trim().match(/^(\d{4})\/Q\/(\d+)$/);
-  return match&&Number(match[1])===year?Math.max(m,Number(match[2])):m;
- },year===2026?42:0);
- return prefix+String(max+1).padStart(3,'0');
-}
+function nextNumber(key){return fallbackBillingNumber(key);}
 window.billingNextNumber=nextNumber;
 function summary(d){return Array.isArray(d.lines)&&d.lines.length?d.lines.map(l=>l.description).filter(Boolean).join(' · '):d.description||'';}
 const css=document.createElement('style');css.textContent=`.billing-company-details{text-align:left;line-height:1.45;min-width:0}.billing-paper .billing-company-details h3{font-size:15px;margin:0 0 6px}.billing-company-address{margin:0}.billing-document-brand{margin:0 0 24px;break-inside:avoid}.billing-document-logo{display:block;width:250px;max-width:48%;height:auto;object-fit:contain}.billing-custom-header{font-size:32px;font-weight:850;letter-spacing:1px;color:#102b3c;line-height:1.2;padding:8px 0 16px}
@@ -101,7 +84,7 @@ window.openDocNumber=function(key,i=null){
  const old=i===null?null:db[key][i];if(i!==null&&!old)return;
  const d=old?copy(old):{number:nextNumber(key),client:'',date:today(),dueDate:dateAfter(today(),key==='quotes'?30:7),status:'Brouillon',subject:'',notes:'',lines:[newLine()],pricesIncludeVat:false};
  d.dueDate=d.dueDate||dateAfter(d.date||today(),key==='quotes'?30:7);d.notes=d.notes||'';d.subject=d.subject||'';
- editor={key,index:i,doc:d,legacy:!Array.isArray(d.lines)||!d.lines.length,panel:''};
+ editor={key,index:i,autoNumber:i===null?d.number:null,doc:d,legacy:!Array.isArray(d.lines)||!d.lines.length,panel:''};
  $('mt').textContent=key==='quotes'?'Créer / modifier un devis':'Créer / modifier une facture';
  renderEditor();$('modal').classList.add('open');
 };
@@ -114,7 +97,7 @@ window.billingDuplicate=function(key,i){
  for(const field of ['clientSnapshot','description','lines','pricesIncludeVat','total','subtotal','tax',key==='quotes'?'quoteFooterText':'footerText']){
   if(original[field]!==undefined)d[field]=copy(original[field]);
  }
- editor={key,index:null,doc:d,legacy:!Array.isArray(d.lines)||!d.lines.length,panel:''};
+ editor={key,index:null,autoNumber:d.number,doc:d,legacy:!Array.isArray(d.lines)||!d.lines.length,panel:''};
  $('mt').textContent=key==='quotes'?'Dupliquer le devis':'Dupliquer la facture';
  renderEditor();$('modal').classList.add('open');
 };
@@ -223,7 +206,7 @@ window.billingAddProduct=function(a){
  renderEditor();return true;
 };
 window.billingCreateClient=()=>{const c={};for(const k of ['name','vat','phone','email','address','zip','city'])c[k]=$('bill-new-'+k).value.trim();if(!c.name)return alert('Le nom du client est obligatoire.');if(!$('bill-new-email').checkValidity())return $('bill-new-email').reportValidity();if(db.clients.some(x=>x.name.toLocaleLowerCase()===c.name.toLocaleLowerCase()))return alert('Un client porte déjà ce nom. Sélectionne-le dans la liste.');db.clients.push({...c,last:'',notes:''});save();editor.doc.client=c.name;delete editor.doc.clientSnapshot;renderEditor();};
-function prepared(){const {key,index,doc:d,legacy}=editor;const result=copy(d);result.number=result.number.trim();if(!result.number||!result.client||!result.date||!result.dueDate){alert('Renseigne le client, le numéro, la date et l’échéance.');return null;}if(result.dueDate<result.date){alert('L’échéance doit être égale ou postérieure à la date du document.');return null;}if(db[key].some((x,i)=>i!==index&&x.number===result.number)){alert('Ce numéro existe déjà. Choisis un numéro unique.');return null;}if(!legacy){if(!result.lines.length||!result.lines.every(validLine)){alert('Chaque ligne doit avoir une description, une quantité positive, un prix valide, une remise entre 0 et 100 % et une TVA valide.');return null;}result.lines=result.lines.map(l=>({...l,description:l.description.trim(),quantity:number(l.quantity),unitPrice:number(l.unitPrice),discount:number(l.discount),vat:number(l.vat)}));const t=totals(result.lines,result.pricesIncludeVat);result.total=t.total;result.subtotal=t.subtotal;result.tax=t.tax;result.description=summary(result);}else{if(!Number.isFinite(number(result.total))||number(result.total)<0){alert('Renseigne un total valide.');return null;}result.total=round(number(result.total));}result.clientSnapshot=result.clientSnapshot||copy(db.clients.find(c=>c.name===result.client)||{name:result.client});result.companySnapshot=result.companySnapshot||copy(db.settings);if(key==='invoices')result.footerText=result.footerText??result.companySnapshot.invoiceFooter??db.settings.invoiceFooter??window.SDPayment?.defaultFooter??'Merci de votre confiance !';if(key==='quotes')result.quoteFooterText=result.quoteFooterText??result.companySnapshot.quoteFooter??(d.companySnapshot?'Merci de votre confiance !':db.settings.quoteFooter??'Merci de votre confiance !');return result;}
+function prepared(){const {key,index,doc:d,legacy}=editor;const result=copy(d);result.number=result.number.trim();if(key==='invoices'&&index===null&&result.number===editor.autoNumber){const next=nextNumber(key);result.number=next;if(d.number!==next){d.number=next;editor.autoNumber=next;updatePreview();}}if(!result.number||!result.client||!result.date||!result.dueDate){alert('Renseigne le client, le numéro, la date et l’échéance.');return null;}if(result.dueDate<result.date){alert('L’échéance doit être égale ou postérieure à la date du document.');return null;}if(key==='invoices'?invoiceNumberUnavailable(result.number,index):db[key].some((x,i)=>i!==index&&x.number===result.number)){alert('Ce numéro est déjà utilisé ou réservé. Choisis un numéro unique.');return null;}if(!legacy){if(!result.lines.length||!result.lines.every(validLine)){alert('Chaque ligne doit avoir une description, une quantité positive, un prix valide, une remise entre 0 et 100 % et une TVA valide.');return null;}result.lines=result.lines.map(l=>({...l,description:l.description.trim(),quantity:number(l.quantity),unitPrice:number(l.unitPrice),discount:number(l.discount),vat:number(l.vat)}));const t=totals(result.lines,result.pricesIncludeVat);result.total=t.total;result.subtotal=t.subtotal;result.tax=t.tax;result.description=summary(result);}else{if(!Number.isFinite(number(result.total))||number(result.total)<0){alert('Renseigne un total valide.');return null;}result.total=round(number(result.total));}result.clientSnapshot=result.clientSnapshot||copy(db.clients.find(c=>c.name===result.client)||{name:result.client});result.companySnapshot=result.companySnapshot||copy(db.settings);if(key==='invoices')result.footerText=result.footerText??result.companySnapshot.invoiceFooter??db.settings.invoiceFooter??window.SDPayment?.defaultFooter??'Merci de votre confiance !';if(key==='quotes')result.quoteFooterText=result.quoteFooterText??result.companySnapshot.quoteFooter??(d.companySnapshot?'Merci de votre confiance !':db.settings.quoteFooter??'Merci de votre confiance !');return result;}
 window.billingSave=()=>{const d=prepared();if(!d)return;const {key,index}=editor;const before=copy(db[key]);if(key==='invoices'){const old=index===null?null:db[key][index];if(d.status==='Payée'&&old?.status!=='Payée'){d.paidDate=window.SDFollowup.day();d.prePaymentStatus=old?.status||'';}else if(d.status!=='Payée'&&old?.status==='Payée'){d.paidDate='';d.prePaymentStatus='';}}if(index===null)db[key].push(d);else db[key][index]=d;try{save();}catch(e){db[key]=before;alert('Enregistrement impossible. Le document reste ouvert pour réessayer.');return;}editor=null;closeModal();render();};
 async function printDocument(d,key,share=false){
  // Safari sur iPad ajoute l'URL GitHub et la date à l'impression HTML.
@@ -314,7 +297,7 @@ window.billingRenameInvoice=function(index){
  const next=proposed.trim();
  if(!next){alert('Le numéro ne peut pas être vide.');return;}
  if(next===previous)return;
- if(db.invoices.some((x,i)=>i!==index&&String(x.number||'').trim().toLocaleLowerCase('fr')===next.toLocaleLowerCase('fr'))){alert('Ce numéro est déjà utilisé par une autre facture.');return;}
+ if(invoiceNumberUnavailable(next,index)){alert('Ce numéro est déjà utilisé par une autre facture.');return;}
  if(!confirm('Remplacer le numéro '+previous+' par '+next+' ?'))return;
  const before=copy(invoice);
  invoice.number=next;
